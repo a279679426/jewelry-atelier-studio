@@ -1,0 +1,66 @@
+import assert from 'node:assert/strict';
+import {modelService} from './model-service.mjs';
+const origin='http://localhost:4318';
+const config={AGNES_API_KEY:'mock-agnes-only',AGNES_IMAGE_MODEL:'agnes-image-2.5-flash'};
+const collection={name:'蝶之羁绊',motif:'只以蝶翼为主，不画完整丝带结',shape:'三条舒展翼脉与细长弧边翼片',material:'抛光白金色金属',palette:'浅绿珐琅和无色钻石',secondary:'翼脉节点少量钻石',avoid:'珍珠、流苏、花朵和多彩宝石'};
+const req=(path,body)=>new Request(origin+path,{method:'POST',headers:{origin,'content-type':'application/json'},body:JSON.stringify(body)});
+const status=await modelService(new Request(origin+'/api/status'),{});
+assert.equal((await status.json()).connected,false);
+assert.equal((await modelService(req('/api/generate',{prompt:'Commercial jewelry'}),{})).status,503);
+assert.equal((await modelService(req('/api/directions',{brief:{category:'耳饰'}}),{DEEPSEEK_API_KEY:'must-not-use'})).status,503);
+assert.equal((await modelService(new Request(origin+'/api/generate',{method:'POST',body:'{}'}),config)).status,403);
+const realFetch=globalThis.fetch,calls=[];
+globalThis.fetch=async(url,init)=>{
+ const body=JSON.parse(init.body);calls.push({url,body});
+ if(String(url).includes('deepseek')||body.model==='agnes-3.0-flash'){
+  const count=Number(body.messages?.[0]?.content?.match(/恰好 (\d+)/)?.[1]||3);
+  const isPlan=/恰好/.test(body.messages[0].content);
+  const isCard=body.messages[0].content.includes('{"collection":');
+  const input=body.messages[1].content;const brief=isPlan?JSON.parse(Array.isArray(input)?input[0].text:input):null;
+  const chosen=brief?.categories||['耳饰'];
+  const prompt='Photorealistic complete gold earrings with visible posts and bezel setting.';
+  const content=isCard?JSON.stringify({collection}):isPlan?JSON.stringify({directions:Array.from({length:count},(_,i)=>({name:'方案'+i,category:chosen[i%chosen.length],structure:'具体首饰主体与镶嵌',meaning:'自己的主题',risk:'检查连接'}))}):body.response_format?JSON.stringify({referenceAnalysis:'图片有金属丝带与珍珠垂坠，镶口细节无法确认。',prompt}):prompt;
+  return new Response(JSON.stringify({choices:[{message:{content}}]}));
+ }
+ return new Response(JSON.stringify({data:[{b64_json:'/9j/2Q=='}]}));
+};
+try{
+ const plan=await modelService(req('/api/directions',{brief:{personalPhilosophy:'独立与连接',category:'耳饰'}}),config);
+ assert.equal(plan.status,200);assert.equal((await plan.json()).directions.length,3);
+ assert.equal(calls[0].body.model,'agnes-3.0-flash');assert.equal(calls[0].body.response_format.type,'json_object');
+ const generated=await modelService(req('/api/generate',{prompt:'Original gold earrings with clear stone settings',reference:'not-sent'}),config);
+ assert.equal(generated.status,200);const data=await generated.json();assert.ok(data.image.startsWith('data:image/jpeg;base64,'));assert.equal(data.referenceMode,'text-only');
+ assert.equal(calls[2].url,'https://api.agnes-ai.cn/v1/images/generations');assert.equal(calls[2].body.model,'agnes-image-2.5-flash');assert.equal(calls[2].body.prompt,'Photorealistic complete gold earrings with visible posts and bezel setting.');
+ const series=await modelService(req('/api/directions',{count:10,collection,collectionConfirmed:true,brief:{mode:'系列',categories:['项链','耳饰'],style:'维多利亚、蕾丝、高级珠宝',personalPhilosophy:'情感与羁绊',useLens:false,mainMaster:'SHOULD_NOT_BE_SENT',mainRules:['SHOULD_NOT_BE_SENT']}}),config);
+ assert.equal(series.status,200);const planned=(await series.json()).directions;assert.equal(planned.length,10);assert.deepEqual(new Set(planned.map(x=>x[4])),new Set(['项链','耳饰']));
+ const requestBody=calls.at(-1).body;assert.ok(!requestBody.messages[1].content.includes('SHOULD_NOT_BE_SENT'));assert.ok(requestBody.messages[1].content.includes('维多利亚'));
+ const draft=await modelService(req('/api/collection',{brief:{mode:'系列',personalPhilosophy:'蝶翼为主',useLens:false,mainMaster:'SHOULD_NOT_BE_SENT'}}),config);assert.equal(draft.status,200);const card=await draft.json();assert.deepEqual(card.collection,collection);assert.equal(card.confirmed,false);assert.ok(!calls.at(-1).body.messages[1].content.includes('SHOULD_NOT_BE_SENT'));
+ const lens=await modelService(req('/api/directions',{count:3,brief:{category:'耳饰',useLens:true,mainRules:['USER_SELECTED_RULE']}}),config);assert.equal(lens.status,200);assert.ok(calls.at(-1).body.messages[1].content.includes('USER_SELECTED_RULE'));
+ assert.equal((await modelService(req('/api/directions',{count:11,brief:{category:'耳饰'}}),config)).status,400);
+ assert.equal((await modelService(req('/api/directions',{count:4,brief:{mode:'系列',category:'耳饰'}}),config)).status,400);
+ const four=await modelService(req('/api/directions',{count:4,collection:{...collection,secondary:''},collectionConfirmed:true,brief:{mode:'系列',categories:['项链','耳饰','戒指','胸针']}}),config);assert.equal(four.status,200);assert.equal((await four.json()).directions.length,4);assert.ok(calls.at(-1).body.messages[0].content.includes('"secondary":""'));assert.ok(calls.at(-1).body.messages[0].content.includes('if empty, add none'));
+ assert.equal((await modelService(req('/api/generate',{prompt:'Original jewelry earrings',collection,collectionConfirmed:false}),config)).status,400);
+ assert.equal((await modelService(req('/api/generate',{prompt:'Original jewelry earrings',collection:{...collection,motif:''},collectionConfirmed:true}),config)).status,400);
+ const locked=await modelService(req('/api/generate',{prompt:'Original earrings in this family',collection,collectionConfirmed:true}),config);assert.equal(locked.status,200);assert.ok(calls.at(-2).body.messages[1].content.includes(collection.motif));assert.ok(calls.at(-1).body.prompt.includes(collection.palette));assert.ok(calls.at(-1).body.prompt.includes(collection.avoid));assert.ok(calls.at(-1).body.prompt.includes('LOCKED COLLECTION'));
+ const ref='data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mP8/x8AAwMCAO+aB8sAAAAASUVORK5CYII=';
+ const alternative=await modelService(req('/api/collection',{provider:'Agnes',brief:{personalPhilosophy:'蝶翼为主'},referenceImages:[ref]}),{...config,DEEPSEEK_API_KEY:''});assert.equal(alternative.status,200);const alt=await alternative.json();assert.equal(alt.provider,'Agnes');assert.equal(alt.model,'agnes-3.0-flash');assert.deepEqual(alt.collection,collection);assert.equal(calls.at(-1).url,'https://api.agnes-ai.cn/v1/chat/completions');assert.equal(calls.at(-1).body.thinking,undefined);assert.equal(calls.at(-1).body.messages[1].content[1].image_url.url,ref);
+ const vision=await modelService(req('/api/directions',{count:1,brief:{category:'耳饰'},referenceImages:[ref]}),config);assert.equal(vision.status,200);assert.equal(calls.at(-1).body.messages[1].content[1].image_url.url,ref);
+ const edit=await modelService(req('/api/generate',{prompt:'Keep this jewelry shape, change only gold color',referenceImages:[ref],editImage:ref}),config);assert.equal(edit.status,200);const edited=await edit.json();assert.equal(edited.referenceCount,1);assert.equal(edited.editImageUsed,false);assert.equal(edited.redesignImageAnalyzed,true);assert.equal(edited.referenceMode,'vision-to-text');assert.match(edited.referenceAnalysis,/金属丝带/);assert.equal(calls.at(-2).body.messages[1].content.length,3);assert.equal(calls.at(-1).body.extra_body,undefined);assert.equal(calls.at(-1).body.image,undefined);assert.equal(calls.at(-1).body.return_base64,true);
+ assert.equal((await modelService(req('/api/generate',{prompt:'Original jewelry design',referenceImages:['https://invalid.example/ref.jpg']}),config)).status,400);
+ assert.equal((await modelService(req('/api/generate',{prompt:'Original jewelry design',referenceImages:Array(10).fill(ref)}),config)).status,400);
+ const many=await modelService(req('/api/generate',{prompt:'Original lace jewelry series item',referenceImages:Array(9).fill(ref)}),config);assert.equal(many.status,200);assert.equal((await many.json()).referenceCount,9);assert.equal(calls.at(-1).body.extra_body,undefined);assert.equal(calls.at(-2).body.messages[1].content.length,10);assert.ok(!JSON.stringify(calls.at(-1).body).includes('data:image'));
+ const mockedFetch=globalThis.fetch;globalThis.fetch=async(url,init)=>String(url).includes('/chat/completions')?mockedFetch(url,init):new Response('{}',{status:503});
+ const imageUnavailable=await modelService(req('/api/generate',{prompt:'Original lace jewelry with pearls',referenceImages:[ref]}),config);assert.equal(imageUnavailable.status,502);const failure=await imageUnavailable.json();assert.match(failure.referenceAnalysis,/金属丝带/);assert.match(failure.error,/HTTP 503/);
+ globalThis.fetch=async()=>new Response('{}',{status:401});
+ const denied=await modelService(req('/api/directions',{brief:{category:'耳饰'}}),config);assert.equal(denied.status,502);assert.match((await denied.json()).error,/密钥无效/);
+ assert.ok(calls.every(x=>!String(x.url).includes('deepseek')));
+ assert.ok(calls.every(x=>['agnes-3.0-flash','agnes-image-2.5-flash'].includes(x.body.model)));
+ globalThis.fetch=async()=>new Response('<html>unavailable</html>',{status:503});
+ const unavailable=await modelService(req('/api/directions',{brief:{category:'耳饰'}}),config);
+ assert.match((await unavailable.json()).error,/HTTP 503/);
+ let attempts=0;
+ globalThis.fetch=async()=>{attempts++;throw Object.assign(new Error('private transport details'),{cause:{code:'ECONNRESET'}});};
+ const interrupted=await modelService(req('/api/directions',{brief:{category:'耳饰'}}),config);
+ assert.equal(attempts,1);assert.match((await interrupted.json()).error,/服务连接中断/);
+}finally{globalThis.fetch=realFetch;}
+console.log('Agnes-only collection, planning, vision-to-text generation, no DeepSeek fallback and error handling passed with mocked services. No live calls.');

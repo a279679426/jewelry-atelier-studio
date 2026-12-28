@@ -1,0 +1,15 @@
+{
+  "name": "jewelry-studio",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "start": "node scripts/server.mjs",
+    "dev": "node scripts/preview.mjs",
+    "test": "node scripts/test.mjs",
+    "build": "bash scripts/build.sh",
+    "validate": "node scripts/validate-artifact.mjs"
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

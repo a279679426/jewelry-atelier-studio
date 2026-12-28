@@ -1,0 +1,13 @@
+dist/
+starter-README.md
+worker/starter.js
+*.tar.gz
+*.log
+.env
+.env.*
+!.env.example
+
+.DS_Store
+验证输出/
+private-jewelry-*/
+private-jewelry-*.zip
