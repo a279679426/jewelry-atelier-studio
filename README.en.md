@@ -1,17 +1,25 @@
-# jewelry-atelier-studio
+# Atelier · Jewelry Design Studio
 
-English · [简体中文](README.md)
+[简体中文](README.md) · **English**
 
-**AI-assisted jewelry design workspace.**
+Turn a jewelry brief into a set of design options. Choose materials and finishes, review the interpretation before generation and manage variants by batch.
 
-Start with a design brief and approved reference images to explore the studio workflow.
+![Jewelry brief editor with a live design summary](docs/preview.png)
 
-## Getting started
+## Quick start
 
-Check the local application and deployment instructions for the studio's bindings and media inputs.
+Start the built-in preview with Node.js 22+. Explore the brief editor before configuring image generation.
 
-See the [project setup and source notes](README.md) for its configuration and runtime details.
+```sh
+npm run dev
+```
 
-## Project entry point
+Visit http://localhost:4318. Enter “Silver studs for everyday wear, with rounded edges”, select earrings and check the summary on the right.
 
-[package.json](package.json)
+## Usage notes
+
+Drafts and unfinished jobs live in the current browser. Image generation requires `AGNES_API_KEY` in `.env.local` and may consume credits. Run `npm test` for offline checks.
+
+## Files and resources
+
+[worker/studio-client.js](worker/studio-client.js) · [scripts/server.mjs](scripts/server.mjs) · [scripts/test.mjs](scripts/test.mjs) · [DEPLOY.md](DEPLOY.md) · [Detailed guide (Chinese)](GUIDE.zh-CN.md)
